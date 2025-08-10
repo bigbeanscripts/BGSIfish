@@ -1,0 +1,421 @@
+-- Script to instantly clear fishing walls in reel minigame
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+-- Wait for the minigame UI to be available if needed
+local function waitForReelMinigame()
+    if LocalPlayer.PlayerGui:FindFirstChild("ScreenGui") and 
+       LocalPlayer.PlayerGui.ScreenGui:FindFirstChild("ReelMinigame") then
+        return LocalPlayer.PlayerGui.ScreenGui.ReelMinigame
+    end
+    
+    print("⌛ Waiting for ReelMinigame to appear...")
+    
+    local startTime = tick()
+    while tick() - startTime < 30 do -- Wait up to 30 seconds
+        if LocalPlayer.PlayerGui:FindFirstChild("ScreenGui") and 
+           LocalPlayer.PlayerGui.ScreenGui:FindFirstChild("ReelMinigame") then
+            return LocalPlayer.PlayerGui.ScreenGui.ReelMinigame
+        end
+        wait(0.1)
+    end
+    
+    return nil
+end
+
+-- Function to clear all walls in the current minigame
+local function clearAllWalls()
+    local reelMinigame = waitForReelMinigame()
+    if not reelMinigame then
+        warn("❌ Could not find ReelMinigame GUI")
+        return false
+    end
+    
+    -- Find the ReelMinigame Controller
+    local success = pcall(function()
+        -- Find the active minigame instance
+        local ticksContainer = reelMinigame.Bar.Container.Ticks
+        
+        -- Clear all wall ticks by setting their health to 0
+        for _, wallFrame in ipairs(ticksContainer:GetChildren()) do
+            if wallFrame:IsA("Frame") and wallFrame:FindFirstChild("Health") and
+               wallFrame:FindFirstChild("Wall") then
+                
+                -- Set health text to 0
+                if wallFrame.Health:FindFirstChild("Label") then
+                    wallFrame.Health.Label.Text = "0"
+                end
+                
+                -- Hide wall and show cleared state
+                if wallFrame:FindFirstChild("WallNoDamage") then
+                    wallFrame.WallNoDamage.Visible = false
+                end
+                
+                if wallFrame:FindFirstChild("Wall") then
+                    wallFrame.Wall.Visible = false
+                end
+            end
+        end
+    end)
+    
+    return success
+end
+
+-- Function to modify minigame to auto-complete walls
+local function hookReelMinigame()
+    -- Monitor for new ReelMinigame instances
+    local connection
+    connection = LocalPlayer.PlayerGui.ChildAdded:Connect(function(child)
+        if child.Name == "ScreenGui" then
+            child.ChildAdded:Connect(function(subChild)
+                if subChild.Name == "ReelMinigame" then
+                    print("🎮 ReelMinigame detected! Auto-clearing walls...")
+                    wait(0.5) -- Wait a moment for the minigame to initialize
+                    clearAllWalls()
+                end
+            end)
+        end
+    end)
+    
+    -- Also check if ScreenGui already exists
+    if LocalPlayer.PlayerGui:FindFirstChild("ScreenGui") then
+        LocalPlayer.PlayerGui.ScreenGui.ChildAdded:Connect(function(child)
+            if child.Name == "ReelMinigame" then
+                print("🎮 ReelMinigame detected! Auto-clearing walls...")
+                wait(0.5) -- Wait a moment for the minigame to initialize
+                clearAllWalls()
+            end
+        end)
+    end
+    
+    return connection
+end
+
+-- Function to directly modify the minigame controller (more reliable)
+local function patchMinigameController()
+    -- Get the ReelMinigame module
+    local success = pcall(function()
+        -- Hook into the ReelMinigame module to bypass walls
+        local oldNew = require(ReplicatedStorage.Client.Gui.Frames.Fishing.FishingPlayerRods.RodComponent.States.Local.Reeling.ReelMinigame).new
+        
+        require(ReplicatedStorage.Client.Gui.Frames.Fishing.FishingPlayerRods.RodComponent.States.Local.Reeling.ReelMinigame).new = function(...)
+            local instance = oldNew(...)
+            
+            -- Override the wall count to 0
+            instance._wallCount = 0
+            instance._walls = {}
+            
+            -- Override the update method to auto-progress
+            local oldUpdate = instance.Update
+            instance.Update = function(self, dt)
+                -- Call original but make sure we clear walls
+                local progress, fail = oldUpdate(self, dt)
+                
+                -- If there are walls, bypass them
+                if self._targetWallIndex and self._targetWallIndex <= self._wallCount then
+                    for i = self._targetWallIndex, self._wallCount do
+                        if self._walls[i] then
+                            self._walls[i].Health = 0
+                            self._walls[i].Cleared = true
+                        end
+                    end
+                    
+                    -- Skip to the end
+                    self._targetWallIndex = self._wallCount + 1
+                end
+                
+                return 1, fail  -- Return max progress
+            end
+            
+            return instance
+        end
+    end)
+    
+    if success then
+        print("✅ Successfully patched ReelMinigame controller")
+    else
+        print("❌ Failed to patch ReelMinigame controller")
+    end
+    
+    return success
+end
+
+-- Run both methods for redundancy
+hookReelMinigame()
+patchMinigameController()
+
+-- Local script to modify fishing parameters
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+-- Wait for necessary modules to load
+local Fish = require(ReplicatedStorage.Shared.Data.Fish)
+local FishMutations = require(ReplicatedStorage.Shared.Data.FishMutations)
+local FishingUtil = require(ReplicatedStorage.Shared.Utils.FishingUtil)
+
+-- Store original functions to avoid detection
+local originalGetFishBiteDelay = FishingUtil.GetFishBiteDelay
+local originalGetReelSpeed = FishingUtil.GetReelSpeed
+local originalGetXPMultiplier = FishingUtil.GetXPMultiplier
+local originalHasCollectedMutationForFish = FishingUtil.HasCollectedMutationForFish
+
+-- Modify fishing values
+FishingUtil.MIN_FISH_BITE_DELAY = 0
+FishingUtil.MAX_FISH_BITE_DELAY = 0
+FishingUtil.BASE_REEL_SPEED = 10000
+FishingUtil.BASE_MUTATION_CHANCE = 100
+
+-- Override GetFishBiteDelay to always return 0 (instant bites)
+FishingUtil.GetFishBiteDelay = function(self, player, context)
+    return 0
+end
+
+-- Override GetReelSpeed to return 10x the normal speed
+FishingUtil.GetReelSpeed = function(self, player, context)
+    return 10
+end
+
+-- Override GetXPMultiplier to return 100x XP
+FishingUtil.GetXPMultiplier = function(self, player)
+    return 100
+end
+
+-- Make the game think you have collected all mutations for any fish
+FishingUtil.HasCollectedMutationForFish = function(self, fishMutationBits, mutationName)
+    return true
+end
+
+-- Create function to unlock all fish in player data
+local function markAllFishAsCollected()
+    -- Check if player data exists
+    local playerData = LocalPlayer:FindFirstChild("Data") or LocalPlayer:FindFirstChild("PlayerData")
+    
+    if not playerData then
+        warn("Player data not found. Make sure you're in-game when running this script.")
+        return
+    end
+    
+    -- Check for fishing data
+    local fishingData = playerData:FindFirstChild("FishingData") or playerData:FindFirstChild("Fishing")
+    
+    if not fishingData or not fishingData:FindFirstChild("CollectedFish") then
+        warn("Fishing data not found. Make sure the game has loaded completely.")
+        return
+    end
+    
+    -- Get the CollectedFish value
+    local collectedFishValue = fishingData.CollectedFish
+    
+    -- Create a table to hold all fish as collected
+    local collectedFish = {}
+    
+    -- Mark all fish as collected
+    for fishName, _ in pairs(Fish) do
+        collectedFish[fishName] = true
+    end
+    
+    -- Update collected fish in player data
+    collectedFishValue.Value = collectedFish
+    
+    -- Add all mutations for every fish if FishMutations exists
+    if fishingData:FindFirstChild("FishMutations") then
+        local allMutations = {}
+        
+        -- For each fish, set all mutation bits to 1
+        for fishName, _ in pairs(Fish) do
+            local mutationBits = 0
+            
+            -- Set all mutation bits to 1 (collected)
+            for mutationName, mutationData in pairs(FishMutations.Data) do
+                mutationBits = bit32.bor(mutationBits, bit32.lshift(1, mutationData.Id))
+            end
+            
+            allMutations[fishName] = mutationBits
+        end
+        
+        fishingData.FishMutations.Value = allMutations
+    end
+    
+    print("✅ All fish and mutations have been marked as collected!")
+end
+
+-- Print confirmation message
+print("✅ Fishing utility successfully modified:")
+print("- Instant fish bites")
+print("- 10x faster reeling speed")
+print("- 100% mutation chance")
+print("- 100x XP multiplier")
+print("- All fish mutations considered collected")
+
+-- Get the FishingWorldAutoFish module
+local FishingWorldAutoFish = require(ReplicatedStorage.Client.Gui.Frames.Fishing.FishingWorldAutoFish)
+
+-- Create Auto Fish GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AutoFishControl"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = game.CoreGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 200, 0, 100)
+frame.Position = UDim2.new(0, 10, 0, 10)
+frame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+frame.BackgroundTransparency = 0.3
+frame.BorderSizePixel = 0
+frame.Parent = screenGui
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, 0, 0, 30)
+titleLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+titleLabel.BackgroundTransparency = 0.3
+titleLabel.Text = "🎣 Fishing Helper"
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 16
+titleLabel.Parent = frame
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, 0, 0, 20)
+statusLabel.Position = UDim2.new(0, 0, 0, 30)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 14
+statusLabel.Parent = frame
+
+-- Create Enable Auto Fish button
+local enableButton = Instance.new("TextButton")
+enableButton.Size = UDim2.new(0.9, 0, 0, 30)
+enableButton.Position = UDim2.new(0.05, 0, 0, 50)
+enableButton.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
+enableButton.Text = "Enable Auto Fish"
+enableButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+enableButton.Font = Enum.Font.GothamBold
+enableButton.TextSize = 14
+enableButton.BorderSizePixel = 0
+enableButton.Parent = frame
+
+-- Create Stop Auto Fish button
+local disableButton = Instance.new("TextButton")
+disableButton.Size = UDim2.new(0.9, 0, 0, 30)
+disableButton.Position = UDim2.new(0.05, 0, 0, 50)
+disableButton.BackgroundColor3 = Color3.fromRGB(215, 0, 0)
+disableButton.Text = "Stop Auto Fish"
+disableButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+disableButton.Font = Enum.Font.GothamBold
+disableButton.TextSize = 14
+disableButton.BorderSizePixel = 0
+disableButton.Parent = frame
+
+-- Function to update status display
+local function updateStatus()
+    local isEnabled = FishingWorldAutoFish:IsEnabled()
+    statusLabel.Text = isEnabled and "🎣 Auto Fishing: ON" or "🎣 Auto Fishing: OFF"
+    statusLabel.TextColor3 = isEnabled and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 100, 100)
+    
+    -- Update button visibility
+    enableButton.Visible = not isEnabled
+    disableButton.Visible = isEnabled
+end
+
+-- Enable button click handler
+enableButton.MouseButton1Click:Connect(function()
+    FishingWorldAutoFish:SetEnabled(true)
+    updateStatus()
+    
+    -- Create a notification
+    local notification = Instance.new("ScreenGui")
+    notification.Name = "EnableNotification"
+    notification.ResetOnSpawn = false
+    notification.Parent = game.CoreGui
+    
+    local notifFrame = Instance.new("Frame")
+    notifFrame.Size = UDim2.new(0, 200, 0, 40)
+    notifFrame.Position = UDim2.new(0.5, -100, 0.8, 0)
+    notifFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    notifFrame.BackgroundTransparency = 0.3
+    notifFrame.BorderSizePixel = 0
+    notifFrame.Parent = notification
+    
+    local notifText = Instance.new("TextLabel")
+    notifText.Size = UDim2.new(1, 0, 1, 0)
+    notifText.BackgroundTransparency = 1
+    notifText.Text = "🎣 Auto Fishing Turned ON"
+    notifText.TextColor3 = Color3.fromRGB(0, 255, 0)
+    notifText.Font = Enum.Font.GothamBold
+    notifText.TextSize = 16
+    notifText.Parent = notifFrame
+    
+    -- Remove notification after 3 seconds
+    task.delay(3, function()
+        notification:Destroy()
+    end)
+    
+    print("✅ Auto fishing enabled")
+end)
+
+-- Disable button click handler
+disableButton.MouseButton1Click:Connect(function()
+    FishingWorldAutoFish:SetEnabled(false)
+    updateStatus()
+    
+    -- Create a notification
+    local notification = Instance.new("ScreenGui")
+    notification.Name = "DisableNotification"
+    notification.ResetOnSpawn = false
+    notification.Parent = game.CoreGui
+    
+    local notifFrame = Instance.new("Frame")
+    notifFrame.Size = UDim2.new(0, 200, 0, 40)
+    notifFrame.Position = UDim2.new(0.5, -100, 0.8, 0)
+    notifFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    notifFrame.BackgroundTransparency = 0.3
+    notifFrame.BorderSizePixel = 0
+    notifFrame.Parent = notification
+    
+    local notifText = Instance.new("TextLabel")
+    notifText.Size = UDim2.new(1, 0, 1, 0)
+    notifText.BackgroundTransparency = 1
+    notifText.Text = "🎣 Auto Fishing Turned OFF"
+    notifText.TextColor3 = Color3.fromRGB(255, 100, 100)
+    notifText.Font = Enum.Font.GothamBold
+    notifText.TextSize = 16
+    notifText.Parent = notifFrame
+    
+    -- Remove notification after 3 seconds
+    task.delay(3, function()
+        notification:Destroy()
+    end)
+    
+    print("❌ Auto fishing disabled")
+end)
+
+-- Setup re-enable logic to keep it enabled
+FishingWorldAutoFish.StateChanged:Connect(function(enabled)
+    updateStatus()
+    
+    if not enabled then
+        -- Give a short delay and then re-enable
+        task.wait(0.5)
+        FishingWorldAutoFish:SetEnabled(true)
+        print("🔄 Auto fishing was disabled, re-enabling...")
+    end
+end)
+
+-- Check if auto fishing is already enabled
+local isCurrentlyEnabled = FishingWorldAutoFish:IsEnabled()
+if not isCurrentlyEnabled then
+    FishingWorldAutoFish:SetEnabled(true)
+    print("✅ Auto fishing has been enabled!")
+else
+    print("ℹ️ Auto fishing is already enabled.")
+end
+
+-- Initial status update
+updateStatus()
+
+print("✅ Complete fishing enhancement loaded")
+print("- Wall clearing activated")
+print("- Auto fishing controls added")
+print("- Fishing parameters enhanced")
